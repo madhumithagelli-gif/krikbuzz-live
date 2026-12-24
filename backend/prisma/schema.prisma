@@ -1,0 +1,200 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  fan
+  admin
+}
+
+enum MatchStatus {
+  scheduled
+  live
+  completed
+  abandoned
+}
+
+enum MatchFormat {
+  T20
+  ODI
+  TEST
+}
+
+enum PredictionBucket {
+  ZERO_TO_FIVE @map("0-5")
+  SIX_TO_TEN   @map("6-10")
+  ELEVEN_PLUS  @map("11+")
+}
+
+enum PredictionStatus {
+  pending
+  locked
+  scored
+  cancelled
+}
+
+enum ExtraType {
+  none
+  wide
+  noball
+  bye
+  legbye
+  penalty
+}
+
+model User {
+  id           String         @id @default(cuid())
+  email        String         @unique
+  passwordHash String
+  name         String
+  role         UserRole       @default(fan)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+}
+
+model Match {
+  id          String        @id
+  title       String
+  venue       String?
+  status      MatchStatus   @default(scheduled)
+  format      MatchFormat   @default(T20)
+  teamA       String
+  teamB       String
+  teamAId     String?
+  teamBId     String?
+  innings     Innings[]
+  balls       Ball[]
+  predictions Prediction[]
+  chat        ChatMessage[]
+  commentary  Commentary[]
+  summaries   InningsSummary[]
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model Innings {
+  id             String          @id @default(cuid())
+  inningsId      String
+  matchId        String
+  battingTeam    String
+  bowlingTeam    String
+  number         Int
+  isComplete     Boolean         @default(false)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  match          Match           @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  balls          Ball[]
+  predictions    Prediction[]
+  commentary     Commentary[]
+  summary        InningsSummary?
+
+  @@unique([matchId, inningsId])
+  @@index([matchId, number])
+}
+
+model Player {
+  id        String   @id @default(cuid())
+  name      String
+  team      String
+  role      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([team, name])
+  @@index([team])
+}
+
+model Ball {
+  id             String    @id @default(cuid())
+  matchId        String
+  inningsId      String
+  seq            Int
+  overNumber     Int
+  deliveryNumber Int
+  batsman        String
+  bowler         String
+  battingRuns    Int       @default(0)
+  extraRuns      Int       @default(0)
+  extraType      ExtraType @default(none)
+  isLegal        Boolean   @default(true)
+  wicket         Boolean   @default(false)
+  wicketKind     String?
+  wicketPlayer   String?
+  snapshot       Json
+  timestamp      DateTime  @default(now())
+  match          Match     @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  innings        Innings   @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq])
+  @@index([matchId, timestamp])
+  @@index([inningsId, seq])
+}
+
+model Prediction {
+  id        String           @id @default(cuid())
+  userId    String
+  matchId   String
+  inningsId String
+  over      Int
+  bucket    PredictionBucket
+  points    Int              @default(0)
+  status    PredictionStatus @default(pending)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match     Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  innings   Innings          @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, matchId, inningsId, over])
+  @@index([matchId, over, status])
+  @@index([userId, status])
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  matchId   String
+  userId    String
+  text      String
+  isRemoved Boolean  @default(false)
+  createdAt DateTime @default(now())
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, createdAt])
+  @@index([userId, createdAt])
+}
+
+model Commentary {
+  id        String   @id @default(cuid())
+  matchId   String
+  inningsId String
+  seq       Int
+  text      String
+  createdAt DateTime @default(now())
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  innings   Innings  @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq])
+  @@index([matchId, createdAt])
+}
+
+model InningsSummary {
+  id        String   @id @default(cuid())
+  matchId   String
+  inningsId String   @unique
+  summary   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  innings   Innings  @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+}
