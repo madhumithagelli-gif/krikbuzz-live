@@ -35,4 +35,5 @@ jobs:
       - run: npm run prisma:validate --workspace backend
       - run: npx prisma migrate deploy --schema backend/prisma/schema.prisma
       - run: npm run test --workspace backend
+      - run: npm run lint --workspace frontend
       - run: npm run build --workspace frontend

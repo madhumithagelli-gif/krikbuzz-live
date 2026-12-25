@@ -6,7 +6,7 @@ dotenv.config({ path: path.resolve(__dirname, "../../.env.test"), quiet: true })
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!testDatabaseUrl) {
   throw new Error(
-    "Authentication tests require TEST_DATABASE_URL in backend/.env.test; use a dedicated database with 'test' in its name.",
+    "Backend integration tests require TEST_DATABASE_URL in backend/.env.test; use a dedicated database with 'test' in its name.",
   );
 }
 

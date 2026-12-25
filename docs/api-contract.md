@@ -1,22 +1,22 @@
 # API Contract
 
-## Implemented
+All routes below are served beneath `http://localhost:5001/api` in the local configuration. Errors use `{ "error": { "code": "...", "message": "..." } }`.
 
-### Health
+## Health
 
-`GET /api/health`
+`GET /health`
 
-Response: `200`
+Public. Returns HTTP `200`:
 
 ```json
 {"status":"ok"}
 ```
 
-This endpoint is public and does not require authentication.
+## Authentication
 
 ### Signup
 
-`POST /api/auth/signup`
+`POST /auth/signup`
 
 Request:
 
@@ -24,17 +24,17 @@ Request:
 {"email":"fan@example.com","password":"StrongPassword123!","name":"Cricket Fan"}
 ```
 
-Success: HTTP `201`
+Success returns HTTP `201`:
 
 ```json
 {"token":"<jwt>","user":{"id":"<id>","email":"fan@example.com","name":"Cricket Fan","role":"fan"}}
 ```
 
-Email is trimmed and lowercased. Passwords must be 12–128 characters and at most 72 UTF-8 bytes (bcrypt's input limit). Signup always assigns `fan`; role fields are rejected. Duplicate email returns HTTP `409`, invalid input returns HTTP `400`.
+Email is trimmed and lowercased. Password length is 12–128 characters and bcrypt input is limited to 72 UTF-8 bytes. Signup always creates a fan; role fields are rejected. Duplicate email returns `409`; invalid input returns `400`.
 
 ### Login
 
-`POST /api/auth/login`
+`POST /auth/login`
 
 Request:
 
@@ -42,86 +42,124 @@ Request:
 {"email":"fan@example.com","password":"StrongPassword123!"}
 ```
 
-Success: HTTP `200`, with the same `{ "token", "user" }` shape as signup. Invalid credentials return HTTP `401` with a generic message. Signup and login are rate limited.
+Success returns HTTP `200` with the same `{ "token", "user" }` shape as signup. Invalid credentials return HTTP `401` with a generic message. Signup and login are rate limited.
 
 ### Current user
 
-`GET /api/auth/me`
+`GET /auth/me`
 
-Requires `Authorization: Bearer <jwt>`. Returns:
+Requires `Authorization: Bearer <jwt>`. Returns the authenticated public profile:
 
 ```json
 {"user":{"id":"<id>","email":"fan@example.com","name":"Cricket Fan","role":"fan"}}
 ```
 
-User profiles never include password hashes.
+Password hashes are never included in API responses.
 
-### Simulation placeholder
+## Matches
 
-`POST /api/matches/:id/simulate`
+### List matches
 
-Requires an authenticated admin. Missing/invalid credentials return `401`, fans receive `403`, and admins receive `501 SIMULATOR_NOT_IMPLEMENTED` until a later phase.
+`GET /matches`
 
-## Planned contracts
+Public. Returns `{ "matches": [...] }`. Each item includes its teams, status, current cycle/innings summary, latest persisted sequence, and most recent completed-cycle result when available.
 
-These routes are intentionally not implemented in Phase 1.
+### Match detail
 
-### Matches
+`GET /matches/:id`
 
-`GET /api/matches`
+Public. Returns `{ "match": { ... } }` with the same summary shape as a list item. An unknown ID returns `404 MATCH_NOT_FOUND`.
 
-### Match balls
+### Scorecard
 
-`GET /api/matches/:id/balls?since=0`
+`GET /matches/:id/scorecard`
 
-Response: `{"balls":[]}`
+Public. Returns the match summary, current/latest cycle, per-innings batting and bowling figures, extras, fall of wickets, current batters/bowler, recent deliveries, and completed-cycle results. Figures are calculated from persisted deliveries.
 
-### Native WebSocket
+### Ball replay
 
-`/ws?matchId=demo&since=0`
+`GET /matches/:id/balls?since=42`
 
-Every ball message must have the shape:
+Public. `since` is an optional non-negative integer sequence cursor; it defaults to `0`. The response contains only deliveries with a greater sequence, in ascending sequence order:
 
 ```json
-{"type":"ball","seq":1}
+{
+  "matchId":"demo",
+  "since":42,
+  "balls":[
+    {
+      "id":"<id>",
+      "matchId":"demo",
+      "cycleId":"<cycle-id>",
+      "cycleNumber":1,
+      "inningsId":"demo-cycle-1-innings-1",
+      "innings":1,
+      "seq":43,
+      "over":8,
+      "overNumber":8,
+      "deliveryNumber":2,
+      "strikerId":"<player-id>",
+      "nonStrikerId":"<player-id>",
+      "bowlerId":"<player-id>",
+      "batsman":"<name>",
+      "bowler":"<name>",
+      "battingRuns":1,
+      "extraRuns":0,
+      "runningRuns":0,
+      "totalRuns":1,
+      "extraType":"none",
+      "isLegal":true,
+      "wicket":false,
+      "wicketKind":null,
+      "wicketPlayerId":null,
+      "wicketPlayer":null,
+      "snapshot":{"runs":43,"wickets":2,"legalBalls":50},
+      "timestamp":"<ISO timestamp>"
+    }
+  ]
+}
 ```
 
-`seq` must be an increasing integer. Replay must be ordered and must not duplicate or skip deliveries.
+Malformed cursors return HTTP `400 INVALID_SEQUENCE`. The sequence is match-wide and remains monotonic across innings, completed cycles, and server restarts.
 
-### Predictions
+### Admin simulation step
 
-`POST /api/matches/:id/predictions`
+`POST /matches/:id/simulate`
 
-Request: `{"innings":"string","over":1,"bucket":"0-5"}`
+Requires a valid database-backed admin session. It commits one generated delivery and updated score state in a PostgreSQL transaction, then returns HTTP `200`:
 
-Bucket values are exactly `0-5`, `6-10`, and `11+`.
-
-`GET /api/matches/:id/leaderboard`
-
-### Chat
-
-`POST /api/matches/:id/chat`
-
-Request: `{"text":"string"}`
-
-### Match AI
-
-`POST /api/matches/:id/ask`
-
-Request: `{"question":"string"}`
-
-Response: `{"answer":"string"}`
-
-## Security and setup
-
-Configure `JWT_SECRET` with at least 32 random characters in production, `JWT_EXPIRES_IN` with a positive duration, and `FRONTEND_URL` with the allowed frontend origin. Create an admin only by setting `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the backend environment and running the repeatable Prisma seed. Public signup does not accept roles.
-
-For example, create a signed-in session:
-
-```powershell
-$body = @{ email = "fan@example.com"; password = "StrongPassword123!"; name = "Cricket Fan" } | ConvertTo-Json
-$session = Invoke-RestMethod -Method Post -Uri "http://localhost:5001/api/auth/signup" -ContentType "application/json" -Body $body
-Invoke-RestMethod -Uri "http://localhost:5001/api/auth/me" -Headers @{ Authorization = "Bearer $($session.token)" }
+```json
+{
+  "ball":{"matchId":"demo","seq":43,"totalRuns":1},
+  "match":{"id":"demo","latestSeq":43,"runs":43},
+  "result":null
+}
 ```
 
-Browser JWTs are held in `sessionStorage` for refresh restoration within a tab. This is not an HttpOnly cookie and remains readable by injected scripts; frontend XSS prevention is important. Test authentication with a separate `TEST_DATABASE_URL` database and run `npm run test --workspace backend`.
+Missing/invalid/expired authentication returns `401`; authenticated fans receive `403`; an unknown match returns `404`. A lineup with fewer than 11 players or fewer than five bowling-eligible players returns a service error instead of recording a partial delivery.
+
+## Simulator and delivery rules
+
+The demo simulator starts automatically with the backend unless `SIMULATOR_ENABLED=false`. `SIMULATOR_INTERVAL_MS` defaults to `2000` and is constrained to 100–3000 milliseconds. The runner does not overlap its own ticks, waits for in-flight work during graceful shutdown, and is disabled in test mode.
+
+Each transaction locks the match row, allocates the next global sequence, updates the ball/innings/match/cycle, and writes ordered outbox events atomically. Events are published after commit in `(seq, ordinal)` order. Internal event types are `match_cycle_started`, `over_started`, `ball`, `over_completed`, `innings_completed`, and `match_completed`. The current frontend polls match detail, scorecard, and ball replay every two seconds; a network WebSocket endpoint is not part of this phase.
+
+The simulator models T20 innings (20 overs and 10 wickets), runs, wides, no-balls, byes, leg-byes, striker rotation, innings transitions, chases, and match results. Dismissals are intentionally simplified to legal, scoreless deliveries of the striker. This is a deterministic scoring engine with weighted random outcome generation, not a full rules engine or a real match-data feed.
+
+## Environment, admin, and security
+
+Configure `DATABASE_URL`, `PORT`, `FRONTEND_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `SIMULATOR_ENABLED`, and `SIMULATOR_INTERVAL_MS` in `backend/.env`. Production must use a unique JWT secret with at least 32 characters. CORS allows the configured frontend origin. Never put backend credentials or AI keys in frontend `VITE_*` variables.
+
+Create or update the admin through the environment-based seed only: set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the backend environment, then run `npm run prisma:seed --workspace backend`. The password must meet the configured minimum and bcrypt byte limit. The seed is repeatable and never grants admin rights through public signup. Admin authorization always reads the current role from PostgreSQL.
+
+The frontend holds the JWT in `sessionStorage` to restore the session after a page refresh in the current tab without retaining it across browser restarts. This avoids cookie/CSRF complexity for the current API but leaves the token readable to injected scripts; XSS prevention remains important. Passwords are never stored by the frontend.
+
+## Tests
+
+Integration tests use real PostgreSQL. Set `TEST_DATABASE_URL` in `backend/.env.test` to a separate database whose name includes `test`, then apply the checked-in migrations with `npx prisma migrate deploy --schema prisma/schema.prisma` from the backend directory. The test suite refuses to run without the separate test database configuration; never use the development database for tests.
+
+Run all backend tests with `npm run test --workspace backend`. Frontend verification uses `npm run lint --workspace frontend` and `npm run build --workspace frontend`.
+
+## Not implemented
+
+Prediction submission/scoring, leaderboard, chat, AI assistant/commentary, and network WebSocket replay are future work. No placeholder response claims those features are active.

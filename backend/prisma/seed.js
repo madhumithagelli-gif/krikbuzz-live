@@ -21,7 +21,6 @@ async function main() {
     update: {
       title: "India vs Australia",
       venue: "Demo International Stadium",
-      status: "live",
       format: "T20",
       teamA: "India",
       teamB: "Australia",
@@ -37,30 +36,47 @@ async function main() {
     },
   });
 
-  const inningsId = "demo-innings-1";
-  await prisma.innings.upsert({
-    where: { matchId_inningsId: { matchId: "demo", inningsId } },
-    update: {},
-    create: {
-      inningsId,
-      matchId: "demo",
-      battingTeam: "India",
-      bowlingTeam: "Australia",
-      number: 1,
-    },
-  });
-
   const teams = [
-    ["India", ["Rohit Sharma", "Virat Kohli", "Suryakumar Yadav"]],
-    ["Australia", ["David Warner", "Steve Smith", "Pat Cummins"]],
+    {
+      name: "India",
+      players: [
+        ["Rohit Sharma", "batter"],
+        ["Shubman Gill", "batter"],
+        ["Virat Kohli", "batter"],
+        ["Suryakumar Yadav", "batter"],
+        ["KL Rahul", "wicketkeeper"],
+        ["Hardik Pandya", "all_rounder"],
+        ["Ravindra Jadeja", "all_rounder"],
+        ["Axar Patel", "all_rounder"],
+        ["Jasprit Bumrah", "bowler"],
+        ["Mohammed Siraj", "bowler"],
+        ["Kuldeep Yadav", "bowler"],
+      ],
+    },
+    {
+      name: "Australia",
+      players: [
+        ["David Warner", "batter"],
+        ["Travis Head", "batter"],
+        ["Steve Smith", "batter"],
+        ["Mitchell Marsh", "all_rounder"],
+        ["Glenn Maxwell", "all_rounder"],
+        ["Alex Carey", "wicketkeeper"],
+        ["Cameron Green", "all_rounder"],
+        ["Pat Cummins", "bowler"],
+        ["Mitchell Starc", "bowler"],
+        ["Josh Hazlewood", "bowler"],
+        ["Adam Zampa", "bowler"],
+      ],
+    },
   ];
 
-  for (const [team, players] of teams) {
-    for (const name of players) {
+  for (const team of teams) {
+    for (const [index, [name, role]] of team.players.entries()) {
       await prisma.player.upsert({
-        where: { team_name: { team, name } },
-        update: {},
-        create: { team, name },
+        where: { team_name: { team: team.name, name } },
+        update: { role, battingOrder: index + 1 },
+        create: { team: team.name, name, role, battingOrder: index + 1 },
       });
     }
   }

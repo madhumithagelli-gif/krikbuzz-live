@@ -4,6 +4,7 @@ const request = require("supertest");
 const app = require("../../app");
 const prisma = require("../../config/prisma");
 const { validateEnv } = require("../../config/env");
+const { ensureDemoMatch } = require("../helpers/matchFixture");
 
 const emailPrefix = `phase2-auth-${Date.now()}-${Math.random().toString(36).slice(2)}-`;
 const createdUserIds = [];
@@ -39,6 +40,7 @@ function tokenFor(userId, expiresIn = "1h") {
 describe("authentication API", () => {
   beforeAll(async () => {
     await prisma.$connect();
+    await ensureDemoMatch(prisma);
   });
 
   afterAll(async () => {
@@ -165,7 +167,7 @@ describe("authentication API", () => {
     expect(await prisma.user.findUnique({ where: { email: email("role-injection") } })).toBeNull();
   });
 
-  it("forbids fans and leaves admin simulation explicitly unimplemented", async () => {
+  it("forbids fans and allows admins to persist a simulated delivery", async () => {
     const fan = await createUser({ name: "fan-access", role: "fan" });
     const admin = await createUser({ name: "admin-access", role: "admin" });
 
@@ -179,7 +181,13 @@ describe("authentication API", () => {
 
     expect(unauthenticated.status).toBe(401);
     expect(forbidden.status).toBe(403);
-    expect(adminResponse.status).toBe(501);
-    expect(adminResponse.body.error.code).toBe("SIMULATOR_NOT_IMPLEMENTED");
+    expect(adminResponse.status).toBe(200);
+    expect(adminResponse.body.ball).toEqual(
+      expect.objectContaining({
+        matchId: "demo",
+        seq: expect.any(Number),
+        totalRuns: expect.any(Number),
+      }),
+    );
   });
 });

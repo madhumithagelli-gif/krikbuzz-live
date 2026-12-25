@@ -24,7 +24,7 @@ export default function AppLayout() {
           {user?.role === "admin" && <NavLink to="/admin">Admin</NavLink>}
         </nav>
         <div className="nav-actions">
-          <span className="connection-pill"><Radio size={14} /> Connecting later</span>
+          <span className="connection-pill"><Radio size={14} /> Live polling · 2s</span>
           {!isLoading && !user && (
             <>
               <Link className="button button-secondary" to="/login">Log in</Link>

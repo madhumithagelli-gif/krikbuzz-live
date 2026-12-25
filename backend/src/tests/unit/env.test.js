@@ -5,6 +5,21 @@ describe("environment validation", () => {
     expect(validateEnv({ NODE_ENV: "test" }).PORT).toBe(5000);
   });
 
+  it("defaults the simulator to two seconds and rejects intervals over three seconds", () => {
+    expect(validateEnv({ NODE_ENV: "development" })).toEqual(
+      expect.objectContaining({
+        SIMULATOR_ENABLED: true,
+        SIMULATOR_INTERVAL_MS: 2000,
+      }),
+    );
+    expect(() =>
+      validateEnv({
+        NODE_ENV: "development",
+        SIMULATOR_INTERVAL_MS: "3001",
+      }),
+    ).toThrow();
+  });
+
   it("rejects the development JWT secret in production", () => {
     expect(() =>
       validateEnv({

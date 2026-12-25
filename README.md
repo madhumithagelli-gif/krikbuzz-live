@@ -4,12 +4,12 @@ Krikbuzz Live is a production-oriented real-time cricket match centre with fan p
 
 ## Current implementation status
 
-Phases 1 and 2 provide the monorepo and UI foundation, health endpoint, PostgreSQL/Prisma schema and demo seed, real JWT/bcrypt authentication, role-based admin authorization, and auth screens. Match simulation, WebSocket feed, predictions, chat, and AI features remain planned; the admin simulation route intentionally returns HTTP 501.
+Phases 1–3 provide the React/Express foundation, PostgreSQL-backed JWT authentication and role authorization, persistent T20 scoring, a continuously running demo simulator, match list/detail/scorecard/ball-replay APIs, ordered transactional match events, and polling live/admin dashboards. Predictions, chat, AI answers/commentary, and a network WebSocket feed are not implemented yet. The admin endpoint advances a real persisted delivery; it does not imply that the future prediction, chat, or AI features are functional.
 
 ## Technology stack
 
 - React, Vite, JavaScript, Tailwind CSS, Lucide React, React Router
-- Node.js, Express, native WebSockets, Zod
+- Node.js, Express, Zod
 - PostgreSQL, Prisma
 - JWT and bcryptjs
 - Jest and Supertest
@@ -65,6 +65,15 @@ npx prisma db seed
 
 Hosted PostgreSQL alternative: set `DATABASE_URL` in `backend\.env`, then run the same Prisma commands.
 
+When upgrading an existing Phase 1/2 database, apply the checked-in additive simulator migration with:
+
+```powershell
+npm run prisma:migrate --workspace backend
+npm run prisma:seed --workspace backend
+```
+
+The repeatable seed upserts the demo match and its 11-player team rosters without resetting match status, deliveries, or sequence numbers.
+
 ## Running
 
 ```powershell
@@ -73,6 +82,8 @@ npm run dev
 
 Frontend: `http://localhost:5173` (Vite uses the next available port if that port is occupied)  
 Backend health: `http://localhost:5001/api/health`
+
+The seeded demo match is available at `http://localhost:5173/match/demo`. The backend simulator starts on server startup unless `SIMULATOR_ENABLED=false`; its default interval is two seconds.
 
 Backend only:
 
@@ -99,7 +110,7 @@ npm run prisma:seed --workspace backend
 
 ## Environment variables
 
-Backend variables are documented in `backend/.env.example`; the frontend uses `frontend/.env.example`. `VITE_API_URL` is the backend origin (without `/api`); the centralized client adds that prefix. Set `FRONTEND_URL` to the exact Vite origin if Vite selects an alternate port. Set a unique `JWT_SECRET` of at least 32 characters in production. AI and Redis settings are optional. Never expose backend secrets through `VITE_*` variables.
+Backend variables are documented in `backend/.env.example`; the frontend uses `frontend/.env.example`. `VITE_API_URL` is the backend origin (without `/api`); the centralized client adds that prefix. Set `FRONTEND_URL` to the exact Vite origin if Vite selects an alternate port. Set a unique `JWT_SECRET` of at least 32 characters in production. `SIMULATOR_ENABLED` controls the automatic demo runner and `SIMULATOR_INTERVAL_MS` accepts values from 100 through 3000 milliseconds (default 2000). Authentication tests do not start the runner. AI and Redis settings are optional. Never expose backend secrets through `VITE_*` variables.
 
 To create an administrator, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (at least 12 characters) in `backend/.env`, then run `npm run prisma:seed --workspace backend`. The seed upserts that account with the admin role. Signup always creates a fan.
 
@@ -123,7 +134,7 @@ The browser stores the JWT in `sessionStorage` to survive refreshes within the c
 
 ## Test database
 
-Authentication integration tests use real PostgreSQL and refuse to run unless `TEST_DATABASE_URL` points to a separate database whose name includes `test`. Create `backend/.env.test` from the example and apply migrations to that database:
+Authentication and simulator integration tests use real PostgreSQL and refuse to run unless `TEST_DATABASE_URL` points to a separate database whose name includes `test`. Create `backend/.env.test` from the example and apply migrations to that database:
 
 ```powershell
 Copy-Item backend\.env.test.example backend\.env.test
@@ -138,7 +149,7 @@ Never point test settings to the development database.
 
 ## API contract
 
-See [docs/api-contract.md](docs/api-contract.md). Health, signup, login, current-user, and admin-gated simulation (501 placeholder) endpoints are implemented.
+See [docs/api-contract.md](docs/api-contract.md). Health, signup, login, current-user, match list/detail, scorecard, ball replay, and admin-only single-delivery simulation endpoints are implemented.
 
 ## Testing
 
@@ -151,4 +162,4 @@ npm run prisma:validate --workspace backend
 
 ## Roadmap
 
-Later phases add JWT authentication and roles, persistent sequenced deliveries, native WebSocket replay, predictions and leaderboards, moderated chat, AI commentary and grounded questions, Redis scaling, PWA scorecards, voice queries, and push notifications.
+Later phases can add native WebSocket replay, predictions and leaderboards, moderated chat, AI commentary and grounded questions, Redis scaling, PWA scorecards, voice queries, and push notifications.
