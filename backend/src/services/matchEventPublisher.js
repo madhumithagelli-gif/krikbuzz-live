@@ -5,13 +5,14 @@ const events = new EventEmitter();
 const queues = new Map();
 
 function subscribeToMatchEvents(listener) {
+  events.setMaxListeners(Math.max(100, events.getMaxListeners()));
   events.on("match-event", listener);
   return () => events.off("match-event", listener);
 }
 
 async function drainMatchEvents(client, matchId) {
   while (true) {
-    const published = await client.$transaction(async (tx) => {
+    const pendingEvents = await client.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Match" WHERE "id" = ${matchId} FOR UPDATE`;
 
       const pending = await tx.matchEventOutbox.findMany({
@@ -20,23 +21,32 @@ async function drainMatchEvents(client, matchId) {
         take: 100,
       });
       if (pending.length === 0) {
-        return false;
+        return [];
       }
 
       for (const event of pending) {
-        events.emit("match-event", event.payload);
         await tx.matchEventOutbox.update({
           where: { id: event.id },
           data: { publishedAt: new Date() },
         });
       }
-      return true;
+      return pending.map((event) => event.payload);
     });
 
-    if (!published) {
+    if (pendingEvents.length === 0) {
       return;
     }
+    for (const event of pendingEvents) {
+      events.emit("match-event", {
+        ...event,
+        ...(event.type === "ball" ? { publishedAt: Date.now() } : {}),
+      });
+    }
   }
+}
+
+function broadcastMatchEvent(event) {
+  events.emit("match-event", event);
 }
 
 async function publishPendingMatchEvents(matchId, client = prisma) {
@@ -58,4 +68,8 @@ async function publishPendingMatchEvents(matchId, client = prisma) {
   }
 }
 
-module.exports = { publishPendingMatchEvents, subscribeToMatchEvents };
+module.exports = {
+  broadcastMatchEvent,
+  publishPendingMatchEvents,
+  subscribeToMatchEvents,
+};

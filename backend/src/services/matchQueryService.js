@@ -88,10 +88,14 @@ async function getMatchSummary(client, match) {
     requiredRunRate: currentInnings ? currentInnings.requiredRunRate : null,
     winner: cycle && cycle.status === "completed"
       ? cycle.winner
-      : lastCompletedCycle && lastCompletedCycle.winner,
+      : match.status === "completed" && lastCompletedCycle
+        ? lastCompletedCycle.winner
+        : null,
     result: cycle && cycle.status === "completed"
       ? cycle.result
-      : lastCompletedCycle && lastCompletedCycle.result,
+      : match.status === "completed" && lastCompletedCycle
+        ? lastCompletedCycle.result
+        : null,
     lastCompletedCycleNumber: lastCompletedCycle
       ? lastCompletedCycle.cycleNumber
       : null,

@@ -39,8 +39,21 @@ enum PredictionBucket {
 enum PredictionStatus {
   pending
   locked
+  settled
   scored
   cancelled
+}
+
+enum AiJobType {
+  commentary
+  innings_summary
+}
+
+enum AiJobStatus {
+  pending
+  processing
+  completed
+  failed
 }
 
 enum ExtraType {
@@ -78,12 +91,13 @@ model Match {
   latestSeq   Int                @default(0)
   innings     Innings[]
   balls       Ball[]
+  predictions Prediction[]
   cycles      MatchCycle[]
   eventOutbox MatchEventOutbox[]
-  predictions Prediction[]
   chat        ChatMessage[]
   commentary  Commentary[]
   summaries   InningsSummary[]
+  aiJobs      AiJob[]
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
 
@@ -106,6 +120,7 @@ model MatchCycle {
   match       Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
   innings     Innings[]
   balls       Ball[]
+  predictions Prediction[]
 
   @@unique([matchId, cycleNumber])
   @@index([matchId, status, cycleNumber])
@@ -224,23 +239,29 @@ model MatchEventOutbox {
 }
 
 model Prediction {
-  id        String           @id @default(cuid())
-  userId    String
-  matchId   String
-  inningsId String
-  over      Int
-  bucket    PredictionBucket
-  points    Int              @default(0)
-  status    PredictionStatus @default(pending)
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
-  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  match     Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
-  innings   Innings          @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+  id           String            @id @default(cuid())
+  userId       String
+  matchId      String
+  cycleId      String?
+  inningsId    String
+  over         Int
+  bucket       PredictionBucket
+  actualRuns   Int?
+  actualBucket PredictionBucket?
+  points       Int               @default(0)
+  status       PredictionStatus  @default(pending)
+  createdAt    DateTime          @default(now())
+  settledAt    DateTime?
+  updatedAt    DateTime          @updatedAt
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match        Match             @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  cycle        MatchCycle?       @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  innings      Innings           @relation(fields: [inningsId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, matchId, inningsId, over])
-  @@index([matchId, over, status])
+  @@unique([userId, matchId, cycleId, inningsId, over])
+  @@index([matchId, cycleId, inningsId, over, status])
   @@index([userId, status])
+  @@index([matchId, status, settledAt])
 }
 
 model ChatMessage {
@@ -263,6 +284,7 @@ model Commentary {
   inningsId String
   seq       Int
   text      String
+  source    String   @default("factual_fallback")
   createdAt DateTime @default(now())
   match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
   innings   Innings  @relation(fields: [inningsId], references: [id], onDelete: Cascade)
@@ -272,12 +294,31 @@ model Commentary {
 }
 
 model InningsSummary {
-  id        String   @id @default(cuid())
-  matchId   String
-  inningsId String   @unique
-  summary   String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
-  innings   Innings  @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+  id         String   @id @default(cuid())
+  matchId    String
+  inningsId  String   @unique
+  summary    String
+  highlights Json?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  match      Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  innings    Innings  @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+}
+
+model AiJob {
+  id          String      @id @default(cuid())
+  matchId     String
+  seq         Int
+  inningsId   String?
+  type        AiJobType
+  status      AiJobStatus @default(pending)
+  attempts    Int         @default(0)
+  availableAt DateTime    @default(now())
+  lastError   String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  match       Match       @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq, type])
+  @@index([status, availableAt])
 }

@@ -10,6 +10,7 @@
     "install:all": "npm install --workspaces",
     "dev": "concurrently -n backend,frontend -c green,cyan \"npm run dev --workspace backend\" \"npm run dev --workspace frontend\"",
     "test": "npm run test --workspace backend",
+    "test:websocket-load": "npm run test:websocket-load --workspace backend",
     "build": "npm run build --workspace frontend",
     "validate": "npm run prisma:validate --workspace backend && npm run test --workspace backend && npm run build --workspace frontend"
   },

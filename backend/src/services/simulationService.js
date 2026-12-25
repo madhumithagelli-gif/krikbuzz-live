@@ -9,8 +9,15 @@ const {
 } = require("./scoringEngine");
 const { ballView, getMatchSummary } = require("./matchQueryService");
 const { publishPendingMatchEvents } = require("./matchEventPublisher");
+const {
+  cancelUnstartedPredictions,
+  lockPredictionsForOver,
+  settlePredictionsForOver,
+} = require("./predictionService");
+const { fallbackCommentary } = require("./aiJobService");
 
 const BOWLING_ROLES = new Set(["bowler", "all_rounder"]);
+const MAX_PENDING_COMMENTARY_JOBS = 500;
 
 async function getRoster(client, team) {
   const roster = await client.player.findMany({
@@ -245,6 +252,14 @@ async function simulateNextBall(
                 nextState.legalBalls,
               ),
       };
+      if (state.deliveriesInOver === 0) {
+        await lockPredictionsForOver(tx, {
+          matchId,
+          cycleId: cycle.id,
+          inningsId: innings.id,
+          over: overNumber,
+        });
+      }
       const ball = await tx.ball.create({
         data: {
           matchId,
@@ -271,6 +286,44 @@ async function simulateNextBall(
           snapshot,
         },
       });
+      const pendingCommentaryJobs = await tx.aiJob.count({
+        where: {
+          matchId,
+          type: "commentary",
+          status: { in: ["pending", "processing"] },
+        },
+      });
+      if (pendingCommentaryJobs < MAX_PENDING_COMMENTARY_JOBS) {
+        await tx.aiJob.create({
+          data: {
+            matchId,
+            seq,
+            inningsId: innings.id,
+            type: "commentary",
+          },
+        });
+      } else {
+        const text = fallbackCommentary(ball);
+        await tx.commentary.create({
+          data: {
+            matchId,
+            inningsId: innings.id,
+            seq,
+            text,
+            source: "factual_fallback",
+          },
+        });
+        pendingEvents.push({
+          type: "commentary.ready",
+          payload: {
+            type: "commentary.ready",
+            matchId,
+            seq,
+            text,
+            source: "factual_fallback",
+          },
+        });
+      }
 
       innings = await tx.innings.update({
         where: { id: innings.id },
@@ -307,6 +360,19 @@ async function simulateNextBall(
             innings: innings.number,
             over: overNumber,
             bowler: bowler.name,
+            seq,
+          },
+        });
+        pendingEvents.push({
+          type: "prediction.window.locked",
+          payload: {
+            type: "prediction.window.locked",
+            matchId,
+            cycleId: cycle.id,
+            cycleNumber: cycle.cycleNumber,
+            inningsId: innings.inningsId,
+            innings: innings.number,
+            over: overNumber,
             seq,
           },
         });
@@ -355,6 +421,64 @@ async function simulateNextBall(
 
       let resultDetails = null;
       if (scored.inningsComplete) {
+        await tx.aiJob.create({
+          data: {
+            matchId,
+            seq,
+            inningsId: innings.id,
+            type: "innings_summary",
+          },
+        });
+        const settledCount = await settlePredictionsForOver(tx, {
+          matchId,
+          cycleId: cycle.id,
+          inningsId: innings.id,
+          over: overNumber,
+        });
+        const cancelledCount = await cancelUnstartedPredictions(tx, {
+          matchId,
+          cycleId: cycle.id,
+          inningsId: innings.id,
+        });
+        if (settledCount > 0) {
+          const settlement = {
+            type: "prediction.settled",
+            matchId,
+            cycleId: cycle.id,
+            inningsId: innings.inningsId,
+            innings: innings.number,
+            over: overNumber,
+            settledCount,
+            seq,
+          };
+          pendingEvents.push(
+            { type: "prediction.settled", payload: settlement },
+            {
+              type: "leaderboard.updated",
+              payload: {
+                type: "leaderboard.updated",
+                matchId,
+                cycleId: cycle.id,
+                seq,
+              },
+            },
+          );
+        }
+        if (cancelledCount > 0) {
+          pendingEvents.push({
+            type: "prediction.cancelled",
+            payload: {
+              type: "prediction.cancelled",
+              matchId,
+              cycleId: cycle.id,
+              cycleNumber: cycle.cycleNumber,
+              inningsId: innings.inningsId,
+              innings: innings.number,
+              cancelledCount,
+              seq,
+            },
+          });
+        }
         pendingEvents.push({
           type: "innings_completed",
           payload: {
@@ -387,6 +511,18 @@ async function simulateNextBall(
             bowlingTeam: innings.battingTeam,
             target,
           });
+          pendingEvents.push({
+            type: "prediction.window.open",
+            payload: {
+              type: "prediction.window.open",
+              matchId,
+              cycleId: cycle.id,
+              cycleNumber: cycle.cycleNumber,
+              innings: 2,
+              over: 1,
+              seq,
+            },
+          });
         } else {
           const firstInnings = await tx.innings.findFirst({
             where: { cycleId: cycle.id, number: 1 },
@@ -414,6 +550,55 @@ async function simulateNextBall(
               cycleNumber: cycle.cycleNumber,
               winner: resultDetails.winner,
               result: resultDetails.result,
+              seq,
+            },
+          });
+        }
+      } else if (scored.overComplete) {
+        const settledCount = await settlePredictionsForOver(tx, {
+          matchId,
+          cycleId: cycle.id,
+          inningsId: innings.id,
+          over: overNumber,
+        });
+        if (settledCount > 0) {
+          pendingEvents.push(
+            {
+              type: "prediction.settled",
+              payload: {
+                type: "prediction.settled",
+                matchId,
+                cycleId: cycle.id,
+                cycleNumber: cycle.cycleNumber,
+                inningsId: innings.inningsId,
+                innings: innings.number,
+                over: overNumber,
+                settledCount,
+                seq,
+              },
+            },
+            {
+              type: "leaderboard.updated",
+              payload: {
+                type: "leaderboard.updated",
+                matchId,
+                cycleId: cycle.id,
+                seq,
+              },
+            },
+          );
+        }
+        const nextOver = overNumber + 1;
+        if (nextOver <= 20) {
+          pendingEvents.push({
+            type: "prediction.window.open",
+            payload: {
+              type: "prediction.window.open",
+              matchId,
+              cycleId: cycle.id,
+              cycleNumber: cycle.cycleNumber,
+              innings: innings.number,
+              over: nextOver,
               seq,
             },
           });

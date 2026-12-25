@@ -1,33 +1,50 @@
 # Architecture
 
-## Application and communication
+## Runtime
 
-The React frontend uses a centralized API client for HTTP calls. It polls match summary, scorecard, and sequence-cursor ball replay without overlapping requests. Express serves application routes beneath `/api` and formats errors centrally. A network WebSocket feed is not implemented in this phase.
+React/Vite serves the match centre and calls the Express API beneath `/api`. The same persistent Node process runs the simulator, native `/ws` server, and a bounded three-worker AI job pool. PostgreSQL through Prisma is the source of truth for scores, auth, chat, predictions, commentary, and AI jobs. Redis is optional infrastructure and is not currently wired into the application.
 
-## Authentication and authorization
+```text
+React dashboard ── HTTP /api ── Express ── Prisma ── PostgreSQL
+       │                           │
+       └──── WebSocket /ws ────────┤
+                                   ├── match transaction + ordered outbox
+                                   ├── simulator (one process)
+                                   └── persistent AI job workers ── Gemini/Groq/OpenRouter
+```
 
-PostgreSQL is the source of truth for users and roles. Signup stores bcryptjs password hashes and always assigns the `fan` role. JWTs use a configured secret, issuer, audience, algorithm, and expiration. Protected routes validate the token and retrieve the current user and role from PostgreSQL; authorization never trusts frontend role data.
+## Match transactions and WebSockets
 
-## Database and scoring
+`Match.latestSeq` is a persistent match-wide cursor and `(matchId, seq)` is unique. A simulator tick locks the match row, commits the delivery/innings/cycle and event outbox records in one transaction, then publishes the committed outbox in `(seq, ordinal)` order. Prediction submissions use that same row lock so locking and accepted predictions serialize with the first ball of an over.
 
-PostgreSQL/Prisma models persist users, matches, match cycles, innings, players, deliveries, match-event outbox entries, predictions, chat, commentary, and innings summaries. The demo match uses ID `demo`; its repeatable seed upserts the 11-player roster without resetting match state.
+WebSocket clients connect at `/ws?matchId=<id>&since=<seq>`. The server registers the client before reading the replay high-water mark, pages historical balls in sequence order, and buffers concurrent live events. It de-duplicates replay/live overlap, drains the live buffer, sends pings, bounds both replay and socket buffers, and closes slow clients. The browser only advances its processed cursor through contiguous sequences; a gap triggers reconnect replay with exponential backoff and jitter. Match REST endpoints load initial state and recover bounded chat/commentary/scorecard data; normal ball updates are WebSocket-driven.
 
-`Match.latestSeq` is the global, match-wide delivery cursor. `(matchId, seq)` is unique. `MatchCycle` separates repeated T20 games while preserving that cursor. Each `Innings` row persists its scoreboard and current player IDs. `Ball` rows preserve delivery details and the post-delivery snapshot.
+Non-ball events share the outbox but do not move the ball cursor. Chat, predictions, leaderboard, commentary, and innings-summary events refresh their matching data separately.
 
-The scoring engine models 20 overs, 10 wickets, legal-ball and extras accounting, strike rotation, run/required rates, and innings/match results. The supported simulation dismissals are intentionally restricted to legal, scoreless deliveries of the striker. This bounded demo engine is not a complete interpretation of cricket laws.
+## Data model
 
-## Simulator transactions and event ordering
+- `Match`, `MatchCycle`, `Innings`, `Player`, and `Ball` persist simulator state, player references, complete deliveries, and snapshots.
+- `MatchEventOutbox` stores ordered post-commit events.
+- `User` and `Prediction` store database-backed identities, roles, cycle-scoped predictions, settlement facts, and points.
+- `ChatMessage` persists moderated user messages.
+- `AiJob`, `Commentary`, and `InningsSummary` support restart-recoverable asynchronous commentary and summaries. Completed facts are rebuilt only from saved balls.
 
-The backend starts a demo-match runner unless `SIMULATOR_ENABLED=false`; its default interval is 2000ms and the configured maximum is 3000ms. The runner does not overlap its own ticks and is disabled in test mode.
+The demo match is `demo`. Its seed upserts teams and players without resetting deliveries or match status.
 
-Each tick opens a Prisma transaction and locks its `Match` row with `SELECT ... FOR UPDATE`. While holding that lock, the transaction reads the latest sequence, computes the delivery, creates its `Ball`, updates `Innings` and `Match` state, handles innings/cycle transitions, and writes corresponding outbox records. The unique match/sequence constraint is an additional integrity guard. A failed transaction leaves no partial cycle, innings, ball, event, or cursor update.
+## Predictions and leaderboard
 
-After commit, a per-match serialized publisher drains pending outbox records in `(seq, ordinal)` order and marks each published. Internal lifecycle events are `match_cycle_started`, `over_started`, `ball`, `over_completed`, `innings_completed`, and `match_completed`. Clients replay balls with `GET /api/matches/:id/balls?since=<seq>`; the polling dashboard deduplicates by sequence and keeps recent deliveries in order.
+The prediction window is computed from the active innings. A fan may predict the current over before its first delivery or the next over after it starts. The first delivery (including wides/no-balls) locks pending predictions. Settlements use persisted `Ball.totalRuns`; terminal partial overs are settled from balls played and never-started overs are cancelled. A guarded status transition and one transaction prevent duplicate awards. Rankings aggregate settled predictions across all cycles of the match with deterministic tie-breakers.
+
+## Chat and AI
+
+Chat text is length-validated, moderated before storage, escaped by React's text rendering, and rate-limited under a locked database user row. If a configured provider fails, a disclosed local keyword/spam screen is used; it is not represented as AI moderation.
+
+Ask the Match recognizes a fixed set of statistic intents, calculates answers from persisted scorecard/ball data, and never executes user-provided SQL. When configured, an LLM may rewrite only a verified fact; unsupported questions receive a fixed refusal. Commentary and three-highlight innings summaries run asynchronously from persisted delivery facts in a persistent job queue, with bounded retries and factual fallback.
 
 ## Security and operations
 
-Authentication endpoints are rate limited. JWTs are stored in browser `sessionStorage` for same-tab refresh restoration; this is readable to injected scripts, so frontend XSS protection remains a security requirement. CORS uses the configured `FRONTEND_URL`. Admin seed credentials are environment-only; public signup cannot create admins. Test integration suites use a dedicated PostgreSQL database and never reset the development database.
+Authentication checks JWTs and reloads roles from PostgreSQL. Admin credentials, JWT secrets, and AI keys are backend environment variables. Browser JWTs remain in same-tab `sessionStorage` (XSS-readable). CORS allows the configured frontend origin. Automated integration tests require a separate database whose name includes `test`; tests never reset the development database.
 
-## Future work
+## Scaling boundary
 
-The following are not implemented: native WebSocket replay, prediction locks/scoring and leaderboards, moderated chat, AI commentary/questions, Redis fan-out, PWA scorecards, voice queries, and push notifications. If scaling beyond one backend process, use a durable cross-process broker such as Redis for live event fan-out while retaining PostgreSQL as the authority for replay and score state.
+One backend process is the supported live-simulator configuration. The row lock prevents duplicate ticks only within the simulator's PostgreSQL critical section, but there is no distributed simulator lease or cross-instance WebSocket pub/sub. At high fan counts, a broker such as Redis would distribute outbox events and a single elected simulator would continue writing authoritative PostgreSQL state. Horizontal scaling and production load characteristics are not verified.

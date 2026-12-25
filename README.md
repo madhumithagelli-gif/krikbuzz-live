@@ -1,23 +1,25 @@
 # Krikbuzz Live
 
-Krikbuzz Live is a production-oriented real-time cricket match centre with fan predictions, chat, commentary, leaderboards, and an AI match assistant.
+Krikbuzz Live is a real-time cricket match centre with persistent match simulation, WebSocket replay, fan predictions, moderated chat, and match-grounded AI features.
 
 ## Current implementation status
 
-Phases 1–3 provide the React/Express foundation, PostgreSQL-backed JWT authentication and role authorization, persistent T20 scoring, a continuously running demo simulator, match list/detail/scorecard/ball-replay APIs, ordered transactional match events, and polling live/admin dashboards. Predictions, chat, AI answers/commentary, and a network WebSocket feed are not implemented yet. The admin endpoint advances a real persisted delivery; it does not imply that the future prediction, chat, or AI features are functional.
+The project includes PostgreSQL-backed JWT authentication and roles, persistent T20 simulation, ordered native `/ws` replay/live events, reconnect recovery, cycle-scoped predictions and scoring, a database-backed leaderboard, persistent fan chat, provider-backed AI moderation, grounded Ask the Match, asynchronous commentary and innings summaries, and Lenis smooth scrolling. Optional AI output requires backend credentials; without them, factual fallbacks are clearly labeled. See the verification backlog for checks that remain deferred.
+
+Latest local verification: database migrations are current; health and demo sequence smoke checks passed; frontend lint/build passed; and the 50-client WebSocket benchmark delivered all 250 expected messages with zero gaps/duplicates (max measured latency 5 ms). The full backend suite has not yet passed as a whole after the latest test fix; see [docs/verification-backlog.md](docs/verification-backlog.md) for the exact results and known limitations.
 
 ## Technology stack
 
-- React, Vite, JavaScript, Tailwind CSS, Lucide React, React Router
-- Node.js, Express, Zod
+- React, Vite, JavaScript, Tailwind CSS, Lucide React, React Router, Lenis
+- Node.js, Express, Zod, native WebSockets
 - PostgreSQL, Prisma
 - JWT and bcryptjs
 - Jest and Supertest
-- Redis and AI providers prepared for future phases
+- Optional Gemini, Groq, or OpenRouter AI providers; Redis fan-out is not integrated
 
 ## Prerequisites
 
-- Node.js 20 or newer
+- Node.js 22 or newer
 - npm 10 or newer
 - PostgreSQL 16 or hosted PostgreSQL
 - Docker Desktop (optional)
@@ -65,7 +67,7 @@ npx prisma db seed
 
 Hosted PostgreSQL alternative: set `DATABASE_URL` in `backend\.env`, then run the same Prisma commands.
 
-When upgrading an existing Phase 1/2 database, apply the checked-in additive simulator migration with:
+When upgrading an existing database, apply the checked-in additive migrations with:
 
 ```powershell
 npm run prisma:migrate --workspace backend
@@ -73,6 +75,15 @@ npm run prisma:seed --workspace backend
 ```
 
 The repeatable seed upserts the demo match and its 11-player team rosters without resetting match status, deliveries, or sequence numbers.
+
+Apply migrations before launching the updated backend:
+
+```powershell
+npx prisma migrate deploy --schema backend\prisma\schema.prisma
+npx prisma generate --schema backend\prisma\schema.prisma
+```
+
+These commands apply pending migrations without resetting match data. Generate Prisma Client when the backend process is stopped; on Windows, a running process can hold the query-engine DLL open.
 
 ## Running
 
@@ -134,7 +145,7 @@ The browser stores the JWT in `sessionStorage` to survive refreshes within the c
 
 ## Test database
 
-Authentication and simulator integration tests use real PostgreSQL and refuse to run unless `TEST_DATABASE_URL` points to a separate database whose name includes `test`. Create `backend/.env.test` from the example and apply migrations to that database:
+Integration tests use real PostgreSQL and refuse to run unless `TEST_DATABASE_URL` points to a separate database whose name includes `test`. Create `backend/.env.test` from the example and apply migrations to that database:
 
 ```powershell
 Copy-Item backend\.env.test.example backend\.env.test
@@ -149,17 +160,39 @@ Never point test settings to the development database.
 
 ## API contract
 
-See [docs/api-contract.md](docs/api-contract.md). Health, signup, login, current-user, match list/detail, scorecard, ball replay, and admin-only single-delivery simulation endpoints are implemented.
+See [docs/api-contract.md](docs/api-contract.md). Health, authentication, match list/detail, scorecard, ball replay, predictions, leaderboard, and admin-only simulation endpoints are implemented.
 
 ## Testing
 
 ```powershell
 npm run test --workspace backend
+npm run test:websocket-load --workspace backend
 npm run build --workspace frontend
 npm run lint --workspace frontend
 npm run prisma:validate --workspace backend
 ```
 
-## Roadmap
+Database-backed tests require `backend\.env.test` to point to an isolated database with `test` in its name. For a Phase 5-only run after migrations and Prisma Client generation:
 
-Later phases can add native WebSocket replay, predictions and leaderboards, moderated chat, AI commentary and grounded questions, Redis scaling, PWA scorecards, voice queries, and push notifications.
+```powershell
+npm run test --workspace backend -- src/tests/unit/predictionScoring.test.js src/tests/integration/predictions.test.js
+```
+
+## WebSockets and AI configuration
+
+The browser connects locally to `ws://localhost:5001/ws?matchId=demo&since=<seq>`. Production frontend builds must use `VITE_API_URL=https://api.example.com` and `VITE_WS_URL=wss://api.example.com`. Configure `AI_PROVIDER` (`gemini`, `groq`, or `openrouter`), `AI_API_KEY`, `AI_MODEL`, and optional `AI_TIMEOUT_MS` in the backend environment. Leave them empty for labeled factual fallbacks and local chat screening. Never pass provider keys through `VITE_*`.
+
+`REDIS_URL` is reserved but Redis pub/sub is not implemented. The currently supported live configuration uses one backend simulator/WebSocket process.
+
+## Production preparation
+
+Dockerfiles and `docker-compose.production.yml` build a persistent backend and static frontend. Use managed PostgreSQL and a TLS-terminating host/reverse proxy configured for HTTPS and WSS. Follow [docs/deployment.md](docs/deployment.md); nothing is deployed or created externally by these instructions.
+
+## Additional documentation
+
+- [docs/architecture.md](docs/architecture.md)
+- [docs/api-contract.md](docs/api-contract.md)
+- [docs/testing.md](docs/testing.md)
+- [docs/deployment.md](docs/deployment.md)
+- [docs/walkthrough.md](docs/walkthrough.md)
+- [docs/verification-backlog.md](docs/verification-backlog.md)
