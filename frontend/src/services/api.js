@@ -1,4 +1,6 @@
-const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/$/, "");
+const API_URL = (
+  import.meta.env.VITE_API_URL || "https://krikbuzz-live-vb3q.onrender.com"
+).replace(/\/$/, "");
 
 function apiPath(path) {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
