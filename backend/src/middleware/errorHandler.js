@@ -15,6 +15,14 @@ function errorHandler(err, req, res, next) {
   }
 
   const status = err.statusCode || err.status || 500;
+  if (status >= 500) {
+    console.error("Unhandled request error", {
+      method: req.method,
+      path: req.path,
+      code: typeof err.code === "string" ? err.code : "INTERNAL_SERVER_ERROR",
+    });
+  }
+
   const trustedError = err instanceof HttpError;
   const code = trustedError
     ? err.code

@@ -4,6 +4,8 @@
 
 Deploy the frontend as static files and the backend as a persistent Node.js container/process behind a TLS-terminating reverse proxy. Use managed PostgreSQL. The backend hosts the always-running demo simulator, native WebSocket endpoint, and AI workers; it must not be deployed as a short-lived serverless function. Current runtime fan-out is single-instance; Redis scaling is not implemented.
 
+For Vercel SPA hosting, keep the project root at `frontend`; `frontend/vercel.json` rewrites client routes such as `/signup` to `index.html`.
+
 ## Required backend environment
 
 - `NODE_ENV=production`
