@@ -15,7 +15,11 @@ const envSchema = z
       .string()
       .regex(/^[1-9]\d*(s|m|h|d|w|y)?$/, "JWT_EXPIRES_IN must be a positive duration such as 7d")
       .default("7d"),
-    FRONTEND_URL: z.string().url().default("http://localhost:5173"),
+    FRONTEND_URL: z
+      .string()
+      .url()
+      .default("http://localhost:5173")
+      .transform((url) => new URL(url).origin),
     AI_PROVIDER: z.enum(["", "gemini", "groq", "openrouter"]).default(""),
     AI_API_KEY: z.string().optional(),
     AI_MODEL: z.string().default(""),

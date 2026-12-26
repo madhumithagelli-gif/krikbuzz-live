@@ -5,6 +5,15 @@ describe("environment validation", () => {
     expect(validateEnv({ NODE_ENV: "test" }).PORT).toBe(5000);
   });
 
+  it("normalizes the frontend URL to its origin", () => {
+    expect(
+      validateEnv({
+        NODE_ENV: "test",
+        FRONTEND_URL: "https://krikbuzz-live-red-gamma.vercel.app/",
+      }).FRONTEND_URL,
+    ).toBe("https://krikbuzz-live-red-gamma.vercel.app");
+  });
+
   it("defaults the simulator to two seconds and rejects intervals over three seconds", () => {
     expect(validateEnv({ NODE_ENV: "development" })).toEqual(
       expect.objectContaining({
