@@ -3,12 +3,11 @@ process.env.AI_API_KEY = "";
 process.env.AI_MODEL = "";
 
 const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
 const request = require("supertest");
 const app = require("../../app");
 const prisma = require("../../config/prisma");
-const { validateEnv } = require("../../config/env");
 const { createTestMatch } = require("../helpers/matchFixture");
+const { createTestToken } = require("../helpers/authToken");
 const { subscribeToMatchEvents } = require("../../services/matchEventPublisher");
 
 jest.setTimeout(30000);
@@ -29,13 +28,7 @@ describe("persistent moderated match chat", () => {
         passwordHash: await bcrypt.hash("StrongPassword123!", 4),
       },
     });
-    token = jwt.sign({}, validateEnv().JWT_SECRET, {
-      algorithm: "HS256",
-      subject: user.id,
-      expiresIn: "1h",
-      issuer: "krikbuzz-live",
-      audience: "krikbuzz-live-client",
-    });
+    token = await createTestToken(user.id);
   });
 
   afterAll(async () => {

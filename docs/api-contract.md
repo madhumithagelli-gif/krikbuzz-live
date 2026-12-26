@@ -56,6 +56,39 @@ Requires `Authorization: Bearer <jwt>`. Returns the authenticated public profile
 
 Password hashes are never included in API responses.
 
+### Logout
+
+`POST /auth/logout`
+
+Requires `Authorization: Bearer <jwt>`. Revokes only the current session and returns HTTP `204`. The token can no longer be used after revocation.
+
+### Active sessions
+
+`GET /admin/sessions`
+
+Admin-only. Returns every unexpired, non-revoked session, newest activity first:
+
+```json
+{
+  "sessions": [
+    {
+      "id": "<session-id>",
+      "createdAt": "<ISO timestamp>",
+      "lastSeenAt": "<ISO timestamp>",
+      "expiresAt": "<ISO timestamp>",
+      "user": {
+        "id": "<user-id>",
+        "email": "fan@example.com",
+        "name": "Cricket Fan",
+        "role": "fan"
+      }
+    }
+  ]
+}
+```
+
+Session records are stored in PostgreSQL; only a session ID is included in the signed JWT, not the raw token in the database. Authenticated API requests update `lastSeenAt`. Sessions are removed from this list when revoked or expired. Closing a browser without logging out leaves its session listed until the token expires.
+
 ## Matches
 
 ### List matches

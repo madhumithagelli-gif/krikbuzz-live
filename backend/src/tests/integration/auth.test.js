@@ -3,7 +3,7 @@ const jwt = require("jsonwebtoken");
 const request = require("supertest");
 const app = require("../../app");
 const prisma = require("../../config/prisma");
-const { validateEnv } = require("../../config/env");
+const { createTestToken } = require("../helpers/authToken");
 const { ensureDemoMatch } = require("../helpers/matchFixture");
 
 const emailPrefix = `phase2-auth-${Date.now()}-${Math.random().toString(36).slice(2)}-`;
@@ -27,15 +27,7 @@ async function createUser({ name, role = "fan", password = "StrongPassword123!" 
   return user;
 }
 
-function tokenFor(userId, expiresIn = "1h") {
-  return jwt.sign({}, validateEnv().JWT_SECRET, {
-    algorithm: "HS256",
-    subject: userId,
-    expiresIn,
-    issuer: "krikbuzz-live",
-    audience: "krikbuzz-live-client",
-  });
-}
+const tokenFor = createTestToken;
 
 describe("authentication API", () => {
   beforeAll(async () => {
@@ -72,6 +64,17 @@ describe("authentication API", () => {
     createdUserIds.push(savedUser.id);
     expect(savedUser.passwordHash).not.toBe(password);
     expect(await bcrypt.compare(password, savedUser.passwordHash)).toBe(true);
+
+    const sessionId = jwt.decode(response.body.token).sid;
+    expect(
+      await prisma.userSession.findUnique({ where: { id: sessionId } }),
+    ).toEqual(
+      expect.objectContaining({
+        userId: savedUser.id,
+        revokedAt: null,
+        expiresAt: expect.any(Date),
+      }),
+    );
   });
 
   it("rejects a duplicate email, including concurrent registrations", async () => {
@@ -135,9 +138,10 @@ describe("authentication API", () => {
     const user = await createUser({ name: "token" });
     const missing = await request(app).get("/api/auth/me");
     const invalid = await request(app).get("/api/auth/me").set("Authorization", "Bearer invalid.token");
+    const expiredToken = await tokenFor(user.id, "-1s");
     const expired = await request(app)
       .get("/api/auth/me")
-      .set("Authorization", `Bearer ${tokenFor(user.id, "-1s")}`);
+      .set("Authorization", `Bearer ${expiredToken}`);
 
     expect(missing.status).toBe(401);
     expect(invalid.status).toBe(401);
@@ -148,11 +152,65 @@ describe("authentication API", () => {
     const user = await createUser({ name: "current-user" });
     const response = await request(app)
       .get("/api/auth/me")
-      .set("Authorization", `Bearer ${tokenFor(user.id)}`);
+      .set("Authorization", `Bearer ${await tokenFor(user.id)}`);
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ user });
     expect(response.body.user).not.toHaveProperty("passwordHash");
+  });
+
+  it("lists active sessions only for admins and revokes the current session on logout", async () => {
+    const fan = await createUser({ name: "session-fan" });
+    const admin = await createUser({ name: "session-admin", role: "admin" });
+    const fanToken = await tokenFor(fan.id);
+    const adminToken = await tokenFor(admin.id);
+
+    const unauthenticated = await request(app).get("/api/admin/sessions");
+    const forbidden = await request(app)
+      .get("/api/admin/sessions")
+      .set("Authorization", `Bearer ${fanToken}`);
+    expect(unauthenticated.status).toBe(401);
+    expect(forbidden.status).toBe(403);
+
+    const listed = await request(app)
+      .get("/api/admin/sessions")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.sessions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          user: expect.objectContaining({
+            id: fan.id,
+            email: fan.email,
+            name: fan.name,
+            role: "fan",
+          }),
+          lastSeenAt: expect.any(String),
+          expiresAt: expect.any(String),
+        }),
+      ]),
+    );
+    expect(JSON.stringify(listed.body.sessions)).not.toContain(fanToken);
+    expect(JSON.stringify(listed.body.sessions)).not.toContain("passwordHash");
+
+    const fanSessionId = jwt.decode(fanToken).sid;
+    const logout = await request(app)
+      .post("/api/auth/logout")
+      .set("Authorization", `Bearer ${fanToken}`);
+    expect(logout.status).toBe(204);
+
+    const currentUser = await request(app)
+      .get("/api/auth/me")
+      .set("Authorization", `Bearer ${fanToken}`);
+    expect(currentUser.status).toBe(401);
+    expect((await prisma.userSession.findUnique({ where: { id: fanSessionId } })).revokedAt).toEqual(
+      expect.any(Date),
+    );
+
+    const refreshed = await request(app)
+      .get("/api/admin/sessions")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(refreshed.body.sessions.map((session) => session.user.id)).not.toContain(fan.id);
   });
 
   it("does not allow signup role injection", async () => {
@@ -170,14 +228,16 @@ describe("authentication API", () => {
   it("forbids fans and allows admins to persist a simulated delivery", async () => {
     const fan = await createUser({ name: "fan-access", role: "fan" });
     const admin = await createUser({ name: "admin-access", role: "admin" });
+    const fanToken = await tokenFor(fan.id);
+    const adminToken = await tokenFor(admin.id);
 
     const unauthenticated = await request(app).post("/api/matches/demo/simulate");
     const forbidden = await request(app)
       .post("/api/matches/demo/simulate")
-      .set("Authorization", `Bearer ${tokenFor(fan.id)}`);
+      .set("Authorization", `Bearer ${fanToken}`);
     const adminResponse = await request(app)
       .post("/api/matches/demo/simulate")
-      .set("Authorization", `Bearer ${tokenFor(admin.id)}`);
+      .set("Authorization", `Bearer ${adminToken}`);
 
     expect(unauthenticated.status).toBe(401);
     expect(forbidden.status).toBe(403);

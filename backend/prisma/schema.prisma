@@ -73,8 +73,22 @@ model User {
   role         UserRole      @default(fan)
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
+  sessions     UserSession[]
   predictions  Prediction[]
   chatMessages ChatMessage[]
+}
+
+model UserSession {
+  id         String    @id
+  userId     String
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt, expiresAt])
+  @@index([revokedAt, expiresAt, lastSeenAt])
 }
 
 model Match {

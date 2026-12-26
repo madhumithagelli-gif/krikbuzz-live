@@ -1,8 +1,7 @@
 const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
 const { z } = require("zod");
 const prisma = require("../config/prisma");
-const { validateEnv } = require("../config/env");
+const { createUserSession } = require("../services/userSessionService");
 const HttpError = require("../utils/HttpError");
 
 const bcryptPassword = z
@@ -45,21 +44,6 @@ function parseBody(schema, body) {
   return result.data;
 }
 
-function createToken(user) {
-  const env = validateEnv();
-  return jwt.sign(
-    {},
-    env.JWT_SECRET,
-    {
-      algorithm: "HS256",
-      subject: user.id,
-      expiresIn: env.JWT_EXPIRES_IN,
-      issuer: "krikbuzz-live",
-      audience: "krikbuzz-live-client",
-    },
-  );
-}
-
 function serializeUser(user) {
   return {
     id: user.id,
@@ -75,17 +59,23 @@ async function signup(req, res) {
   const passwordHash = await bcrypt.hash(body.password, 12);
 
   try {
-    const user = await prisma.user.create({
-      data: {
-        email,
-        name: body.name,
-        passwordHash,
-        role: "fan",
-      },
-      select: publicUserSelect,
+    const { user, token } = await prisma.$transaction(async (transaction) => {
+      const createdUser = await transaction.user.create({
+        data: {
+          email,
+          name: body.name,
+          passwordHash,
+          role: "fan",
+        },
+        select: publicUserSelect,
+      });
+      return {
+        user: createdUser,
+        token: await createUserSession(createdUser.id, transaction),
+      };
     });
 
-    res.status(201).json({ token: createToken(user), user: serializeUser(user) });
+    res.status(201).json({ token, user: serializeUser(user) });
   } catch (error) {
     if (error.code === "P2002") {
       throw new HttpError(409, "EMAIL_ALREADY_REGISTERED", "An account with this email already exists");
@@ -105,7 +95,8 @@ async function login(req, res) {
     throw new HttpError(401, "INVALID_CREDENTIALS", "Invalid email or password");
   }
 
-  res.json({ token: createToken(user), user: serializeUser(user) });
+  const token = await createUserSession(user.id);
+  res.json({ token, user: serializeUser(user) });
 }
 
 function me(req, res) {

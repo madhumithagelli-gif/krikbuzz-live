@@ -6,6 +6,7 @@ const morgan = require("morgan");
 const { validateEnv } = require("./config/env");
 const { notFound, errorHandler } = require("./middleware/errorHandler");
 const authRoutes = require("./routes/authRoutes");
+const adminRoutes = require("./routes/adminRoutes");
 const matchRoutes = require("./routes/matchRoutes");
 
 const env = validateEnv();
@@ -40,6 +41,7 @@ app.get("/api/health", (req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/admin", adminRoutes);
 app.use("/api/matches", matchRoutes);
 app.use(notFound);
 app.use(errorHandler);

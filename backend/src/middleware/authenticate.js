@@ -29,19 +29,47 @@ async function authenticate(req, res, next) {
     return next(new HttpError(401, "INVALID_TOKEN", "The authentication token is invalid or expired"));
   }
 
-  if (!payload || typeof payload !== "object" || typeof payload.sub !== "string") {
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    typeof payload.sub !== "string" ||
+    typeof payload.sid !== "string"
+  ) {
     return next(new HttpError(401, "INVALID_TOKEN", "The authentication token is invalid or expired"));
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: payload.sub },
-    select: currentUserSelect,
+  const now = new Date();
+  const session = await prisma.userSession.findFirst({
+    where: {
+      id: payload.sid,
+      userId: payload.sub,
+      revokedAt: null,
+      expiresAt: { gt: now },
+    },
+    select: {
+      id: true,
+      user: { select: currentUserSelect },
+    },
   });
-  if (!user) {
+  if (!session) {
     return next(new HttpError(401, "INVALID_TOKEN", "The authentication token is invalid or expired"));
   }
 
-  req.user = user;
+  const updatedSession = await prisma.userSession.updateMany({
+    where: {
+      id: session.id,
+      userId: payload.sub,
+      revokedAt: null,
+      expiresAt: { gt: now },
+    },
+    data: { lastSeenAt: now },
+  });
+  if (updatedSession.count !== 1) {
+    return next(new HttpError(401, "INVALID_TOKEN", "The authentication token is invalid or expired"));
+  }
+
+  req.user = session.user;
+  req.authSessionId = session.id;
   return next();
 }
 

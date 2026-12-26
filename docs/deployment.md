@@ -41,6 +41,8 @@ The frontend container listens on host port `8080` and the backend on `5001`. Co
 
 For a managed host instead of Docker, build the frontend with the same Vite variables, run `npm run prisma:generate --workspace backend` during build, run `npx prisma migrate deploy --schema backend\prisma\schema.prisma` as a release step, and start the backend with `npm run start --workspace backend`.
 
+The checked-in migrations create the user-session table used for login tracking. Run the migration release step before serving the updated backend. Existing users remain in PostgreSQL, but tokens issued before session tracking was enabled do not have a stored session record; users must log in again after deployment.
+
 ## Manual approval and production checks
 
 No hosting account, domain, API key, paid service, or database is created by this repository. Before exposing the app, configure TLS, production CORS, backups, database network rules, JWT/admin secrets, provider quotas, and monitoring. Verify persistent WebSocket support and do not deploy multiple simulator instances without first adding a distributed lease and pub/sub. AI keys are optional; absent credentials use labeled factual fallback behavior.

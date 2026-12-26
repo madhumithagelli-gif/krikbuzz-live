@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Activity, Play } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Activity, Play, RefreshCw, Users } from "lucide-react";
 import ErrorState from "../components/common/ErrorState";
 import LoadingState from "../components/common/LoadingState";
 import { apiRequest } from "../services/api";
@@ -10,11 +10,21 @@ export default function AdminPage() {
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSimulating, setIsSimulating] = useState(false);
+  const [sessions, setSessions] = useState([]);
+  const [sessionsError, setSessionsError] = useState("");
+  const [isLoadingSessions, setIsLoadingSessions] = useState(true);
+  const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
 
   async function refreshMatch() {
     const { match: currentMatch } = await apiRequest("/matches/demo");
     setMatch(currentMatch);
   }
+
+  const refreshSessions = useCallback(() => {
+    setIsLoadingSessions(true);
+    setSessionsError("");
+    setSessionRefreshKey((key) => key + 1);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -32,6 +42,23 @@ export default function AdminPage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest("/admin/sessions")
+      .then(({ sessions: activeSessions }) => {
+        if (active) setSessions(activeSessions);
+      })
+      .catch((requestError) => {
+        if (active) setSessionsError(requestError.message);
+      })
+      .finally(() => {
+        if (active) setIsLoadingSessions(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionRefreshKey]);
 
   async function handleSimulate() {
     if (isSimulating) return;
@@ -80,6 +107,55 @@ export default function AdminPage() {
         <button className="button button-secondary" type="button" onClick={() => refreshMatch().catch((requestError) => setError(requestError.message))}>
           Refresh match state
         </button>
+      </div>
+      <div className="panel admin-panel">
+        <div className="section-heading">
+          <div>
+            <p className="panel-label"><Users size={14} aria-hidden="true" /> Active sessions</p>
+            <h2>Logged-in users ({sessions.length})</h2>
+          </div>
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={refreshSessions}
+            disabled={isLoadingSessions}
+          >
+            <RefreshCw size={15} aria-hidden="true" />
+            {isLoadingSessions ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
+        <p className="form-note">Sessions remain active until logout or token expiry. Last activity updates on authenticated requests.</p>
+        {sessionsError && <ErrorState message={sessionsError} />}
+        {isLoadingSessions ? (
+          <LoadingState label="Loading active sessions" />
+        ) : sessionsError ? null : sessions.length === 0 ? (
+          <p className="form-note">No active sessions.</p>
+        ) : (
+          <div className="table-scroll">
+            <table className="session-table">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Email</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Last active</th>
+                  <th scope="col">Expires</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sessions.map((session) => (
+                  <tr key={session.id}>
+                    <th scope="row">{session.user.name}</th>
+                    <td>{session.user.email}</td>
+                    <td>{session.user.role}</td>
+                    <td>{new Date(session.lastSeenAt).toLocaleString()}</td>
+                    <td>{new Date(session.expiresAt).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </section>
   );

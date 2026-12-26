@@ -10,7 +10,7 @@ export function AuthProvider({ children }) {
   const [isLoading, setIsLoading] = useState(() => Boolean(sessionStorage.getItem(TOKEN_KEY)));
   const [authError, setAuthError] = useState("");
 
-  const logout = useCallback(() => {
+  const clearSession = useCallback(() => {
     sessionStorage.removeItem(TOKEN_KEY);
     setToken(null);
     setUser(null);
@@ -18,8 +18,24 @@ export function AuthProvider({ children }) {
     setAuthError("");
   }, []);
 
+  const logout = useCallback(async () => {
+    const storedToken = sessionStorage.getItem(TOKEN_KEY);
+    clearSession();
+    if (!storedToken) return;
+
+    try {
+      await apiRequest("/auth/logout", {
+        method: "POST",
+        auth: false,
+        headers: { Authorization: `Bearer ${storedToken}` },
+      });
+    } catch (error) {
+      if (error.status !== 401) throw error;
+    }
+  }, [clearSession]);
+
   useEffect(() => {
-    const handleUnauthorized = () => logout();
+    const handleUnauthorized = () => clearSession();
     window.addEventListener("krikbuzz:unauthorized", handleUnauthorized);
 
     const storedToken = sessionStorage.getItem(TOKEN_KEY);
@@ -31,7 +47,7 @@ export function AuthProvider({ children }) {
       .then(({ user: currentUser }) => setUser(currentUser))
       .catch((error) => {
         if (error.status === 401) {
-          logout();
+          clearSession();
         } else {
           setAuthError("Could not restore your session. Check your connection and refresh to retry.");
         }
@@ -39,7 +55,7 @@ export function AuthProvider({ children }) {
       .finally(() => setIsLoading(false));
 
     return () => window.removeEventListener("krikbuzz:unauthorized", handleUnauthorized);
-  }, [logout]);
+  }, [clearSession]);
 
   const saveSession = useCallback((session) => {
     sessionStorage.setItem(TOKEN_KEY, session.token);

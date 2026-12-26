@@ -8,6 +8,7 @@ export default function AppLayout() {
   const navigate = useNavigate();
   const [connectionStatus, setConnectionStatus] = useState("connecting");
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [logoutWarning, setLogoutWarning] = useState("");
   const menuButtonRef = useRef(null);
   const navigationRef = useRef(null);
   const mainRef = useRef(null);
@@ -49,9 +50,14 @@ export default function AppLayout() {
     };
   }, [isMenuOpen]);
 
-  function handleLogout() {
+  async function handleLogout() {
     setIsMenuOpen(false);
-    logout();
+    setLogoutWarning("");
+    try {
+      await logout();
+    } catch {
+      setLogoutWarning("You are signed out on this device, but the server could not revoke the session. It will expire automatically.");
+    }
     navigate("/", { replace: true });
   }
 
@@ -147,7 +153,10 @@ export default function AppLayout() {
         tabIndex={isMenuOpen ? 0 : -1}
         onClick={closeMenuAndRestoreFocus}
       />
-      <main ref={mainRef} className="main-content" tabIndex="-1"><Outlet /></main>
+      <main ref={mainRef} className="main-content" tabIndex="-1">
+        {logoutWarning && <p className="form-error" role="alert">{logoutWarning}</p>}
+        <Outlet />
+      </main>
     </div>
   );
 }
